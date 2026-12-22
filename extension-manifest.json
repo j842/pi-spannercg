@@ -1,0 +1,20 @@
+{
+  "id": "pi-spannercg",
+  "name": "SpannerCG",
+  "version": "0.1.0",
+  "description": "Connect Pi to SpannerCG shared code graphs over MCP, with conditional system prompt guidance and setup skills.",
+  "provides": {
+    "commands": [
+      "spannercg"
+    ],
+    "tools": [
+      "spannercg_explore",
+      "spannercg_list_repos"
+    ],
+    "hooks": [
+      "before_agent_start",
+      "session_start",
+      "session_shutdown"
+    ]
+  }
+}

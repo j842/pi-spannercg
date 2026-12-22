@@ -1,0 +1,68 @@
+{
+  "name": "pi-spannercg",
+  "version": "0.1.0",
+  "description": "SpannerCG shared code graph integration, MCP bridge, and skills for Pi coding agent (both upstream and Earendil Pi).",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/j842/pi-spannercg.git"
+  },
+  "homepage": "https://github.com/j842/pi-spannercg",
+  "bugs": {
+    "url": "https://github.com/j842/pi-spannercg/issues"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "spannercg",
+    "code-graph",
+    "mcp"
+  ],
+  "files": [
+    "src",
+    "skills",
+    "README.md",
+    "LICENSE",
+    "extension-manifest.json"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@mariozechner/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@mariozechner/pi-coding-agent": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.0.4",
+    "@earendil-works/pi-coding-agent": "1.0.4",
+    "@types/node": "^22.19.0",
+    "typescript": "^5.9.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "verify": "npm run check && npm test",
+    "version": "node scripts/sync-version.mjs && git add extension-manifest.json",
+    "prepublishOnly": "npm run verify"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
