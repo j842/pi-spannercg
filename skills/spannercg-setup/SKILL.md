@@ -71,10 +71,18 @@ Ask the user which backend they are connecting to (unless they already told you)
 
 ## Step 3B — Connect to local Spanner Omni
 
-1. Verify a local Spanner Omni container is running (default loopback endpoint `localhost:15000`). If the user has not started one yet, share the setup command from the SpannerCG README:
+If the user is inside Pi, they can run one command to pull/start the container, wait for readiness, and configure SpannerCG automatically:
+
+```text
+/spannercg omni start
+```
+
+Or run the equivalent steps manually in a terminal:
+
+1. Verify a local Spanner Omni container is running (default loopback endpoint `localhost:15000`). If the user has not started one yet, share the setup command:
 
    ```bash
-   docker run -d --name spannercg-omni --network host --cpus=4 -v spannercg-omni:/spanner \
+   docker run -d --name spannercg-omni --restart unless-stopped --network host --cpus=4 -v spannercg-omni:/spanner \
      us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 start-single-server
    ```
 

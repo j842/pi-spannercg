@@ -22,13 +22,29 @@ pi -e ./pi-spannercg
 
 ## One-time setup
 
-After installing, open Pi and ask:
+### Option A: Local Spanner Omni (no GCP account needed)
+
+Requires Docker on Linux `x86_64` (or Docker Desktop with host networking). Inside Pi, run:
+
+```text
+/spannercg omni start
+```
+
+This creates the persistent `spannercg-omni` volume, starts the `us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1` container (`--network host`, `--cpus=4`), waits for `localhost:15000` to become ready, and runs `spannercg setup --backend omni` automatically.
+
+Then index a repository whenever you want to onboard it:
+
+```text
+/spannercg index
+```
+
+### Option B: Shared Google Cloud Spanner
+
+Open Pi and ask:
 
 > "Set up SpannerCG"
 
-Pi will walk you through checking Node.js, verifying `gcloud` Application Default Credentials (or local Spanner Omni), connecting this machine, and testing the connection with `spannercg_list_repos`.
-
-You can also connect directly from your terminal:
+Pi will walk you through checking Node.js, verifying `gcloud` Application Default Credentials, connecting this machine, and testing the connection with `spannercg_list_repos`. Or connect directly from your terminal:
 
 ```sh
 npx -y @google-cloud/spannercg@0.1.19 connect
@@ -62,6 +78,11 @@ The extension automatically detects whether `pi.registerMcpServer` is present an
 
 | Command | Action |
 | --- | --- |
+| `/spannercg omni start` | Create/start the local Spanner Omni Docker container, wait for readiness, and run `spannercg setup --backend omni` |
+| `/spannercg omni stop` | Stop the local Spanner Omni container (preserves the persistent data volume) |
+| `/spannercg omni status` | Show local Spanner Omni container status, health, volume, and image |
+| `/spannercg omni logs [lines]` | Tail recent Spanner Omni container logs (default 40 lines) |
+| `/spannercg index` | Index the current workspace repository into SpannerCG |
 | `/spannercg status` | Show active mode (native MCP vs stdio bridge), repo onboarding state, instance coordinates, and resolved command |
 | `/spannercg repos` | Query `spannercg_list_repos` and display available repositories on the shared instance |
 | `/spannercg setup` | Show current connection state and setup commands |
@@ -79,6 +100,11 @@ The extension uses a locally installed `spannercg` binary on `PATH` when availab
 | `PI_SPANNERCG_SPEC` | Override the npm package spec passed to `npx` (default `@google-cloud/spannercg@0.1.19`) |
 | `PI_SPANNERCG_EXPOSURE` | Native MCP exposure: `direct` (default), `deferred`, `codemode`, or `hidden` |
 | `PI_SPANNERCG_TIMEOUT_MS` | Per-request MCP timeout in milliseconds (default `120000`) |
+| `PI_SPANNERCG_OMNI_IMAGE` | Override local Spanner Omni Docker image (default `us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1`) |
+| `PI_SPANNERCG_OMNI_CONTAINER` | Override local Spanner Omni container name (default `spannercg-omni`) |
+| `PI_SPANNERCG_OMNI_VOLUME` | Override local Spanner Omni Docker volume name (default `spannercg-omni`) |
+| `PI_SPANNERCG_OMNI_CPUS` | CPU budget passed to `--cpus` (default `4`) |
+| `PI_SPANNERCG_OMNI_ENDPOINT` | Loopback endpoint for local Omni setup (default `localhost:15000`) |
 | `SPANNERCG_MCP_TOOLS` | Comma-separated tool allowlist in bridge mode (default `explore,list_repos`; supports `search`, `node`, `callers`, `callees`, `impact`, `files`, `status`) |
 
 ## Development

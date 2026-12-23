@@ -18,11 +18,32 @@ import {
 } from "./config.ts";
 import { buildSpannerCgGuidance, toolNameForMode } from "./guidance.ts";
 import { SpannerCgMcpClient } from "./mcp-client.ts";
+import {
+  defaultExecRunner,
+  formatOmniStatus,
+  getOmniLogs,
+  inspectOmniContainer,
+  resolveOmniOptions,
+  runSpannerCgIndex,
+  startOmniContainer,
+  stopOmniContainer,
+  type ExecRunner,
+} from "./omni.ts";
 import type { PiExtensionAPI, PiExtensionContext } from "./pi-types.ts";
 import { selectBridgeTools } from "./tools.ts";
 
 const SERVER_NAME = "spannercg";
-const COMMAND_SUBCOMMANDS = ["status", "repos", "setup", "reconnect"] as const;
+const COMMAND_COMPLETIONS = [
+  "status",
+  "repos",
+  "setup",
+  "reconnect",
+  "index",
+  "omni start",
+  "omni stop",
+  "omni status",
+  "omni logs",
+] as const;
 
 function readPackageVersion(): string {
   try {
@@ -53,7 +74,16 @@ function buildNativeMcpConfig(cmd: SpannerCgCommand, env: NodeJS.ProcessEnv) {
   };
 }
 
-export function createSpannerCgExtension(env: NodeJS.ProcessEnv = process.env) {
+export interface SpannerCgExtensionDeps {
+  execRunner?: ExecRunner;
+  omniReadyTimeoutMs?: number;
+  omniPollIntervalMs?: number;
+}
+
+export function createSpannerCgExtension(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: SpannerCgExtensionDeps = {},
+) {
   return function spannerCgExtension(pi: PiExtensionAPI): void {
     if (isPluginDisabled(env)) return;
 
@@ -62,6 +92,7 @@ export function createSpannerCgExtension(env: NodeJS.ProcessEnv = process.env) {
     const mode: PluginMode = resolvePluginMode(hasNativeMcp, env);
     const cmd = resolveSpannerCgCommand(env);
     const timeoutMs = resolveRequestTimeoutMs(env);
+    const execRunner = deps.execRunner ?? defaultExecRunner;
 
     let bridgeClient: SpannerCgMcpClient | null = null;
     let lastCwd = process.cwd();
@@ -164,22 +195,19 @@ export function createSpannerCgExtension(env: NodeJS.ProcessEnv = process.env) {
     });
 
     pi.registerCommand("spannercg", {
-      description: "SpannerCG code graph: status, repos, setup, reconnect",
+      description: "SpannerCG code graph: status, repos, setup, reconnect, index, omni <start|stop|status|logs>",
       getArgumentCompletions(prefix) {
-        return COMMAND_SUBCOMMANDS.filter((value) => value.startsWith(prefix)).map((value) => ({
+        return COMMAND_COMPLETIONS.filter((value) => value.startsWith(prefix)).map((value) => ({
           value,
           label: value,
         }));
       },
       async handler(args, ctx) {
-        const action = args.trim().toLowerCase() || "status";
+        const tokens = args.trim().split(/\s+/).filter(Boolean);
+        const action = (tokens[0] || "status").toLowerCase();
+        const subAction = (tokens[1] || "").toLowerCase();
         const cwd = ctx?.cwd || lastCwd || process.cwd();
         lastCwd = cwd;
-
-        if (!(COMMAND_SUBCOMMANDS as readonly string[]).includes(action)) {
-          ctx?.ui?.notify("Use /spannercg status, repos, setup, or reconnect.", "info");
-          return;
-        }
 
         const rootInfo = findSpannerCgRoot(cwd, env);
         const globalConfig = readSpannerCgGlobalConfig(env);
@@ -216,13 +244,98 @@ export function createSpannerCgExtension(env: NodeJS.ProcessEnv = process.env) {
           ctx?.ui?.notify(
             [
               status,
-              `Ask Pi to "Set up SpannerCG" (uses the bundled spannercg-setup skill), or run in a terminal:`,
+              `Local Spanner Omni (Docker, zero GCP needed):`,
+              `  /spannercg omni start`,
+              `Shared Google Cloud Spanner:`,
+              `  Ask Pi to "Set up SpannerCG" (uses the bundled spannercg-setup skill), or run:`,
               `  npx -y ${spec} connect`,
-              `For local Spanner Omni:`,
-              `  npx -y ${spec} setup --backend omni --reconfigure`,
             ].join("\n"),
             "info",
           );
+          return;
+        }
+
+        if (action === "omni") {
+          const omniOpts = resolveOmniOptions(env);
+          const omniAction = subAction || "status";
+
+          if (omniAction === "status") {
+            const state = await inspectOmniContainer(omniOpts, execRunner, env);
+            ctx?.ui?.notify(formatOmniStatus(state, omniOpts), state.dockerAvailable ? "info" : "warning");
+            return;
+          }
+
+          if (omniAction === "start") {
+            try {
+              const result = await startOmniContainer(omniOpts, cmd, {
+                runner: execRunner,
+                env,
+                cwd,
+                readyTimeoutMs: deps.omniReadyTimeoutMs,
+                pollIntervalMs: deps.omniPollIntervalMs,
+                onProgress: (msg) => ctx?.ui?.notify(msg, "info"),
+              });
+              const verb =
+                result.action === "already-running"
+                  ? "already running"
+                  : result.action === "started"
+                    ? "started"
+                    : "created and started";
+              ctx?.ui?.notify(
+                [
+                  `Spanner Omni (${result.containerName}) ${verb} on ${result.endpoint} and connected to SpannerCG.`,
+                  `Index a repo with /spannercg index, or verify with /spannercg repos.`,
+                ].join("\n"),
+                "info",
+              );
+              updateStatus(ctx);
+            } catch (error) {
+              ctx?.ui?.notify(error instanceof Error ? error.message : "Failed to start Spanner Omni.", "error");
+            }
+            return;
+          }
+
+          if (omniAction === "stop") {
+            try {
+              const outcome = await stopOmniContainer(omniOpts, execRunner, env);
+              const msg =
+                outcome === "stopped"
+                  ? `Stopped ${omniOpts.containerName} (data volume ${omniOpts.volumeName} preserved).`
+                  : outcome === "already-stopped"
+                    ? `${omniOpts.containerName} is already stopped.`
+                    : `${omniOpts.containerName} does not exist.`;
+              ctx?.ui?.notify(msg, "info");
+            } catch (error) {
+              ctx?.ui?.notify(error instanceof Error ? error.message : "Failed to stop Spanner Omni.", "error");
+            }
+            return;
+          }
+
+          if (omniAction === "logs") {
+            const parsedLines = tokens[2] ? Number(tokens[2]) : 40;
+            const lines = Number.isFinite(parsedLines) && parsedLines > 0 ? parsedLines : 40;
+            try {
+              const output = await getOmniLogs(omniOpts, lines, execRunner, env);
+              ctx?.ui?.notify(output, "info");
+            } catch (error) {
+              ctx?.ui?.notify(error instanceof Error ? error.message : "Failed to read Spanner Omni logs.", "error");
+            }
+            return;
+          }
+
+          ctx?.ui?.notify("Use /spannercg omni start, stop, status, or logs [lines].", "info");
+          return;
+        }
+
+        if (action === "index") {
+          ctx?.ui?.notify(`Indexing ${cwd} with SpannerCG...`, "info");
+          try {
+            const output = await runSpannerCgIndex(cmd, cwd, execRunner, env);
+            updateStatus(ctx);
+            ctx?.ui?.notify(output, "info");
+          } catch (error) {
+            ctx?.ui?.notify(error instanceof Error ? error.message : "SpannerCG index failed.", "error");
+          }
           return;
         }
 
@@ -249,27 +362,31 @@ export function createSpannerCgExtension(env: NodeJS.ProcessEnv = process.env) {
           return;
         }
 
-        // action === "repos"
-        let ephemeralClient: SpannerCgMcpClient | null = null;
-        try {
-          const client =
-            mode === "bridge"
-              ? getBridgeClient(cwd)
-              : (ephemeralClient = new SpannerCgMcpClient({
-                  command: cmd,
-                  cwd,
-                  env,
-                  timeoutMs,
-                  clientVersion: packageVersion,
-                }));
-          const result = await client.callTool("spannercg_list_repos", {});
-          const text = result.content.map((part) => part.text).join("\n").trim();
-          ctx?.ui?.notify(text || "No repositories returned.", result.isError ? "error" : "info");
-        } catch (error) {
-          ctx?.ui?.notify(error instanceof Error ? error.message : "Failed to list SpannerCG repos.", "error");
-        } finally {
-          if (ephemeralClient) await ephemeralClient.close();
+        if (action === "repos") {
+          let ephemeralClient: SpannerCgMcpClient | null = null;
+          try {
+            const client =
+              mode === "bridge"
+                ? getBridgeClient(cwd)
+                : (ephemeralClient = new SpannerCgMcpClient({
+                    command: cmd,
+                    cwd,
+                    env,
+                    timeoutMs,
+                    clientVersion: packageVersion,
+                  }));
+            const result = await client.callTool("spannercg_list_repos", {});
+            const text = result.content.map((part) => part.text).join("\n").trim();
+            ctx?.ui?.notify(text || "No repositories returned.", result.isError ? "error" : "info");
+          } catch (error) {
+            ctx?.ui?.notify(error instanceof Error ? error.message : "Failed to list SpannerCG repos.", "error");
+          } finally {
+            if (ephemeralClient) await ephemeralClient.close();
+          }
+          return;
         }
+
+        ctx?.ui?.notify("Use /spannercg status, repos, setup, reconnect, index, or omni <start|stop|status|logs>.", "info");
       },
     });
   };

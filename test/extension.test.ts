@@ -192,3 +192,59 @@ test("PI_SPANNERCG=off disables extension and unindexed workspaces stay quiet", 
     await rm(work, { recursive: true, force: true });
   }
 });
+
+test("/spannercg omni start|status|logs|stop and /spannercg index invoke lifecycle helpers", async () => {
+  const work = await mkdtemp(join(tmpdir(), "pi-spannercg-omni-cmd-"));
+  let running = false;
+  let exists = false;
+  try {
+    const harness = createHarness({ withNativeMcp: true, cwd: work });
+    const ext = createSpannerCgExtension(
+      { ...process.env, PI_SPANNERCG_BIN: "/bin/fake-spannercg" },
+      {
+        omniReadyTimeoutMs: 2000,
+        omniPollIntervalMs: 10,
+        execRunner: async (file, args) => {
+          if (file === "docker" && args[0] === "info") return { stdout: "27.0.0\n", stderr: "" };
+          if (file === "docker" && args[0] === "inspect") {
+            if (!exists) throw new Error("not found");
+            return { stdout: `${running ? "running" : "exited"}\thealthy\timg\n`, stderr: "" };
+          }
+          if (file === "docker" && args[0] === "volume") return { stdout: "spannercg-omni\n", stderr: "" };
+          if (file === "docker" && args[0] === "run") {
+            exists = true;
+            running = true;
+            return { stdout: "cid\n", stderr: "" };
+          }
+          if (file === "docker" && args[0] === "logs") return { stdout: "omni ready\n", stderr: "" };
+          if (file === "docker" && args[0] === "stop") {
+            running = false;
+            return { stdout: "spannercg-omni\n", stderr: "" };
+          }
+          if (file === "/bin/fake-spannercg" && args[0] === "setup") return { stdout: "connected\n", stderr: "" };
+          if (file === "/bin/fake-spannercg" && args[0] === "index") return { stdout: "indexed 10 files\n", stderr: "" };
+          throw new Error(`Unexpected: ${file} ${args.join(" ")}`);
+        },
+      },
+    );
+    ext(harness.api);
+
+    const cmd = harness.commands.get("spannercg")!;
+    await cmd.handler("omni status", harness.ctx);
+    assert.match(harness.notifications.at(-1)!.message, /not created/);
+
+    await cmd.handler("omni start", harness.ctx);
+    assert.match(harness.notifications.at(-1)!.message, /created and started on localhost:15000/);
+
+    await cmd.handler("omni logs 10", harness.ctx);
+    assert.match(harness.notifications.at(-1)!.message, /omni ready/);
+
+    await cmd.handler("index", harness.ctx);
+    assert.match(harness.notifications.at(-1)!.message, /indexed 10 files/);
+
+    await cmd.handler("omni stop", harness.ctx);
+    assert.match(harness.notifications.at(-1)!.message, /Stopped spannercg-omni/);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
