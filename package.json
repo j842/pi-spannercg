@@ -1,6 +1,6 @@
 {
   "name": "pi-spannercg",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SpannerCG shared code graph integration, MCP bridge, and skills for Pi coding agent (both upstream and Earendil Pi).",
   "type": "module",
   "license": "MIT",
